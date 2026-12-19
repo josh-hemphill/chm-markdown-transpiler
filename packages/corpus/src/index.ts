@@ -114,7 +114,7 @@ function analyze(page: MarkdownPage, prefix: string, terms: string[]): Topic {
       // Derive the replacement range from the original destination instead.
       const afterLabel =
         node.type === "link" ? (node.children.at(-1)?.position?.end.offset ?? start) - start : 0;
-      const marker = raw.indexOf(node.type === "definition" ? "]:" : "](", afterLabel);
+      const marker = node.type === "definition" ? (definitionEnd ?? 0) - 2 : raw.indexOf("](", afterLabel);
       if (marker < 0 || !node.url) return;
       const destination = raw.slice(marker + 2).trimStart();
       const offset = raw.length - destination.length;

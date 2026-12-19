@@ -184,6 +184,19 @@ function readSnapshot({ cache, fingerprint }: Input): ServerDocs | undefined {
       return JSON.parse(raw);
     }
     const toc = z.array(nodeSchema).parse(next());
+    // Aliases may point to the same topic. Each node must still be addressable
+    // and every distinct topic must have exactly one row, including orphans.
+    const pending = new Set<string>();
+    const nodeIds = new Set<string>();
+    function collect(nodes: Toc[]) {
+      for (const node of nodes) {
+        if (!node.nodeId || nodeIds.has(node.nodeId)) throw Error("Invalid snapshot node");
+        nodeIds.add(node.nodeId);
+        if (node.topicId !== undefined) pending.add(node.topicId);
+        collect(node.children);
+      }
+    }
+    collect(toc);
     const topics = new Map<string, ServerTopic>();
     while (start < payload.length) {
       const { lengths, ...topic } = rowSchema.parse(next());
@@ -193,9 +206,10 @@ function readSnapshot({ cache, fingerprint }: Input): ServerDocs | undefined {
         offset += length;
         return { text: topic.body.slice(start, offset) };
       });
-      if (offset !== topic.body.length || topics.has(topic.topicId)) return;
+      if (offset !== topic.body.length || !pending.delete(topic.topicId)) return;
       topics.set(topic.topicId, { ...topic, sections });
     }
+    if (pending.size) return;
     return { topics, toc };
   } catch {
     // Unreadable or malformed accelerators are disposable. Never repair from MCP.

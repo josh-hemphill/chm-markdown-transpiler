@@ -664,7 +664,7 @@ it("prepares a snapshot silently when the global quiet flag is set", async () =>
   expect((await loadServerDocs(projectDir)).prepared).toBe(true);
 });
 
-it.each(["invalid lengths", "invalid schema", "duplicate topic"])(
+it.each(["invalid lengths", "invalid schema", "duplicate topic", "missing topic", "missing TOC", "duplicate node"])(
   "falls back on a checksummed snapshot with %s",
   async (change) => {
     const { projectDir } = await setup();
@@ -674,9 +674,12 @@ it.each(["invalid lengths", "invalid schema", "duplicate topic"])(
     const topic = JSON.parse(row!);
     if (change === "invalid lengths") topic.lengths = [topic.body.length + 1];
     if (change === "invalid schema") topic.keywords = false;
-    const payload = [toc, JSON.stringify(topic), ...(change === "duplicate topic" ? [row] : [])].join(
-      "\n",
-    );
+    const tree = JSON.parse(toc!);
+    if (change === "duplicate node") tree[1].nodeId = tree[0].nodeId;
+    const rows = [change === "missing TOC" ? "[]" : JSON.stringify(tree)];
+    if (change !== "missing topic") rows.push(JSON.stringify(topic));
+    if (change === "duplicate topic") rows.push(row!);
+    const payload = rows.join("\n");
     const checksum = createHash("sha256").update(payload).digest("hex");
     const bytes = [version, fingerprint, checksum].join(" ") + "\n" + payload;
     await writeFile(cache, bytes);
@@ -686,3 +689,27 @@ it.each(["invalid lengths", "invalid schema", "duplicate topic"])(
     expect(await readFile(cache, "utf8")).toBe(bytes);
   },
 );
+
+it("skips escaped definition delimiters when rewriting duplicate workspace references", async () => {
+  const { root, pages, plain, manifestPath } = await setup();
+  const raw = String.raw`[DOC][x\]:z]
+
+[x\]:z]: intro.md`;
+  for (const dir of [pages, plain]) await writeFile(join(dir, "index.md"), raw);
+  const workspace = await resolveWorkspace({ manifestPath, preservePageBody: true });
+  const outputDir = join(root, "export");
+  await emitLlmsWorkspace({ workspace, outputDir });
+  const full = await readFile(join(outputDir, "llms-full.txt"), "utf8");
+  const ids = new Set<string>();
+  for (const prefix of ["sdk", "meter"]) {
+    const line = full.split("\n").find((s) => s.endsWith("]: ./topics/" + prefix + "/intro.md"));
+    expect(line).toMatch(/^\[ref-[a-f0-9]+\]: /);
+    const id = line!.split(":")[0]!;
+    expect(full).toContain("[DOC]" + id);
+    ids.add(id);
+    expect(await readFile(join(outputDir, "topics", prefix + ".md"), "utf8")).toBe(
+      raw.replace("intro.md", prefix + "/intro.md"),
+    );
+  }
+  expect(ids.size).toBe(2);
+});
