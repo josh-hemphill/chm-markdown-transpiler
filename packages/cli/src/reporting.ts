@@ -42,7 +42,7 @@ export function printConvertSummary(logger: CliLogger, summary: ConvertRunSummar
 /** Print an emit run summary to the CLI logger. */
 export function printEmitSummary(logger: CliLogger, summary: EmitRunSummary): void {
   logger.info(
-    `Emitted ${summary.emitter} site -> ${summary.outputDir} (${formatDurationMs(summary.durationMs)})`,
+    `Emitted ${summary.emitter}${summary.emitter === "vitepress" ? " site" : ""} -> ${summary.outputDir} (${formatDurationMs(summary.durationMs)})`,
   );
   const collections =
     summary.collectionCount !== undefined ? `  collections: ${summary.collectionCount}  ` : "  ";

@@ -9,7 +9,10 @@
       "@chm-md/extract",
       "@chm-md/core",
       "@chm-md/emit-vitepress",
-      "@chm-md/cli"
+      "@chm-md/cli",
+      "@chm-md/corpus",
+      "@chm-md/emit-llms",
+      "@chm-md/mcp"
     ]
   ],
   "access": "public",

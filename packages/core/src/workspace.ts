@@ -23,6 +23,8 @@ const WORKSPACE_MANIFEST_NAME = "docs-workspace.json";
 export interface ResolveWorkspaceOptions extends Omit<ConvertChmOptions, "sourcePath" | "outputDir"> {
   manifestPath: string;
   stagingDir?: string;
+  /** Keep examples and source spans intact for non-site consumers. */
+  preservePageBody?: boolean;
 }
 
 /** Resolve workspace manifest path from a file or directory target. */
@@ -50,10 +52,16 @@ export async function loadWorkspaceManifest(manifestPath: string): Promise<DocsW
   if (!manifest.title || !Array.isArray(manifest.collections) || manifest.collections.length === 0) {
     throw new Error("Workspace manifest must include title and at least one collection");
   }
+  const ids = new Set<string>();
   for (const entry of manifest.collections) {
     if (!entry.id || !entry.title || !entry.source) {
       throw new Error("Each collection requires id, title, and source");
     }
+    if (/[\\/:\0]/.test(entry.id) || /^\.{1,2}$/.test(entry.id) || ids.has(entry.id) ||
+        (entry.routePrefix ?? entry.id).split("/").some(part => !part || /^\.{1,2}$/.test(part) || /[\\:#?\0]/.test(part))) {
+      throw new Error("Invalid collection ID or prefix: " + entry.id);
+    }
+    ids.add(entry.id);
     await validateCollectionSource(entry, manifestPath);
   }
   return manifest;
@@ -146,7 +154,7 @@ function rewriteAssetPathInBody(body: string, prefix: string): string {
 }
 
 /** Apply route prefix to a loaded MarkdownProject. */
-export function prefixProject(project: MarkdownProject, prefix: string): MarkdownProject {
+export function prefixProject(project: MarkdownProject, prefix: string, preservePageBody = false): MarkdownProject {
   const defaultTopic = project.siteMeta.defaultTopic
     ? `/${prefixRoute(
         project.siteMeta.defaultTopic.replace(/^\//, "").replace(/\.(html?|xhtml)$/i, ""),
@@ -164,7 +172,7 @@ export function prefixProject(project: MarkdownProject, prefix: string): Markdow
       ...page,
       route: prefixRoute(page.route, prefix),
       markdownPath: `pages/${prefixRoute(page.markdownPath.replace(/^pages\//, ""), prefix)}`,
-      body: rewriteAssetPathInBody(page.body, prefix),
+      body: preservePageBody ? page.body : rewriteAssetPathInBody(page.body, prefix),
       assetRefs: page.assetRefs.map((ref) =>
         ref.startsWith("/assets/") ? `/assets/${prefix}${ref.slice("/assets".length)}` : ref,
       ),
@@ -250,7 +258,7 @@ export async function resolveWorkspace(options: ResolveWorkspaceOptions): Promis
       loaded = await loadProject(projectDir);
     }
 
-    const prefixed = prefixProject(loaded, prefix);
+    const prefixed = prefixProject(loaded, prefix, options.preservePageBody);
     warnings.push(...loaded.warnings);
 
     collections.push({

@@ -1,0 +1,363 @@
+import { it, expect, afterEach } from "vitest";
+import { mkdtemp, readFile, writeFile, mkdir, rm, symlink, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { loadProject, resolveWorkspace } from "@chm-md/core";
+import { canonicalBody, buildCorpus, chunks } from "@chm-md/corpus";
+import { emitLlms, emitLlmsWorkspace } from "@chm-md/emit-llms";
+import { loadDocs } from "@chm-md/mcp";
+
+const roots: string[] = [];
+afterEach(async () => {
+  for (const r of roots.splice(0)) await rm(r, { recursive: true, force: true });
+});
+const cli = resolve("packages/cli/dist/main.js");
+const server = resolve("packages/mcp/dist/main.js");
+async function setup() {
+  const root = await mkdtemp(join(tmpdir(), "chm-docs-"));
+  roots.push(root);
+  const projectDir = join(root, "a"),
+    pages = join(projectDir, "pages"),
+    plain = join(root, "b");
+  await mkdir(pages, { recursive: true });
+  await mkdir(plain);
+  const nav = [
+    { text: "One", link: "/intro" },
+    { text: "Alias", link: "/intro#lost" },
+  ];
+  for (const [name, data] of Object.entries({
+    manifest: { siteMeta: { title: "Test", converterVersion: "0.3.0" } },
+    nav,
+    index: [],
+    warnings: [],
+  }))
+    await writeFile(join(projectDir, name + ".json"), JSON.stringify(data));
+  await writeFile(join(pages, "intro.md"), "---\ntitle: Intro\nsourcePath: intro.md\n---\nAPI API twin");
+  await writeFile(join(plain, "intro.md"), "API other twin");
+  const collections = [
+    { id: "a", title: "SDK", routePrefix: "sdk", source: "a", kind: "project" },
+    { id: "b", title: "Meter", routePrefix: "meter", source: "b", kind: "markdown" },
+  ];
+  const manifestPath = join(root, "docs-workspace.json");
+  await writeFile(manifestPath, JSON.stringify({ title: "Docs", collections }));
+  return { root, projectDir, plain, pages, manifestPath, collections };
+}
+
+it("exports aliases once, folds index and rewrites only document links in each collection", async () => {
+  const { root, manifestPath, pages, plain } = await setup();
+  await writeFile(join(plain, "index.md"), "[Intro](intro.md)");
+  await writeFile(join(pages, "index.md"), "[Intro](/intro)\n\n`[Intro](/intro)`");
+  const outputDir = join(root, "export"),
+    report = join(root, "run.json");
+  execFileSync(process.execPath, [
+    cli,
+    "emit",
+    "llms",
+    "--workspace",
+    manifestPath,
+    "-o",
+    outputDir,
+    "--report",
+    report,
+  ]);
+  expect(JSON.parse(await readFile(report, "utf8"))).toMatchObject({
+    emitter: "llms",
+    pageCount: 4,
+    collectionCount: 2,
+  });
+  const read = (name: string) => readFile(join(outputDir, name), "utf8");
+  expect(await read("topics/sdk.md")).toBe("[Intro](sdk/intro.md)\n\n`[Intro](/intro)`");
+  expect(await read("topics/meter.md")).toBe("[Intro](meter/intro.md)");
+  const index = await read("llms.txt");
+  expect(index.match(/\.\/topics\/sdk\/intro\.md/g)).toHaveLength(2);
+  expect(index).not.toContain("#lost");
+  expect((await read("llms-full.txt")).match(/API API/g)).toHaveLength(1);
+  const record = JSON.parse((await read("chunks.jsonl")).split("\n")[0]!);
+  expect(record).toMatchObject({
+    topicId: "sdk/intro",
+    schemaVersion: 1,
+    tocPaths: [
+      ["SDK", "One"],
+      ["SDK", "Alias"],
+    ],
+    chunkId: createHash("sha256")
+      .update(JSON.stringify([1, "sdk/intro", 0, "API API twin"]))
+      .digest("hex"),
+  });
+  const workspace = await resolveWorkspace({ manifestPath });
+  workspace.collections[1]!.project.pages[0]!.route = "sdk/intro";
+  await expect(emitLlmsWorkspace({ workspace, outputDir: join(root, "bad") })).rejects.toThrow(
+    /Duplicate/,
+  );
+  expect(spawnSync(process.execPath, [cli, "emit", "invalid", root, "-o", outputDir]).status).toBe(1);
+});
+it("preserves atomic Markdown, HTML and stable IDs including empty and unlisted topics", async () => {
+  const { pages, projectDir } = await setup();
+  const big = "λ".repeat(3000);
+  const blocks = [
+    "~~~ts\n" + big + "\n~~~",
+    "````\n```\n" + big + "\n````",
+    "| a | b |\n|---|---|\n| x\\|y | " + big + " |",
+    "<table>\n\n<tr><td>" + big + "</td></tr>\n\n</table>",
+    "    " + big,
+    "```\n" + big,
+  ];
+  const body = ["# Top", "## Next", "~~~\nsmall\n~~~", "a | b\n---|---\nx | y", ...blocks].join("\n\n");
+  await writeFile(join(pages, "intro.md"), body);
+  const get = async () => buildCorpus(await loadProject(projectDir));
+  const records = [...chunks((await get()).topics.get("intro")!)];
+  expect(records.map((r) => r.text).join("")).toBe(body);
+  for (const block of blocks)
+    expect(records.some((r) => r.oversize && r.text.includes(block))).toBe(true);
+  expect(records.at(-1)?.headingPath).toEqual(["Top", "Next"]);
+  for (const r of records)
+    expect(Buffer.from(body).subarray(r.startByte, r.endByte).toString()).toBe(r.text);
+  for (const id of ["z", "a"]) await writeFile(join(pages, id + ".md"), "");
+  const corpus = await get();
+  expect([...corpus.topics.keys()]).toEqual(["intro", "a", "z"]);
+  expect([...chunks(corpus.topics.get("intro")!)]).toEqual(records);
+  expect(canonicalBody("---\nordinary prose\n---\n")).toBe("---\nordinary prose\n---\n");
+  expect(corpus.warnings.join()).toContain("Empty topic");
+  await rm(join(projectDir, "nav.json"));
+  await expect(get()).rejects.toThrow("nav.json");
+});
+it("uses actual stdio, ranks unequal scores before lexical ties, paginates and rejects invalid calls", async () => {
+  const { root, pages } = await setup();
+  const text = 'x😀"\n'.repeat(16000);
+  await writeFile(join(pages, "large.md"), text);
+  const before = await readdir(root, { recursive: true });
+  const client = new Client({ name: "test", version: "1" });
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [
+      "--permission",
+      "--allow-fs-read=*",
+      "--require",
+      resolve("fixtures/stdio-guard.cjs"),
+      server,
+      root,
+    ],
+  });
+  await client.connect(transport);
+  try {
+    const call = async (name: string, args: Record<string, unknown> = {}, fail = false) => {
+      const response = await client.callTool({ name, arguments: args });
+      expect(!!response.isError).toBe(fail);
+      if (!fail) return JSON.parse((response.content as { text: string }[])[0]!.text);
+    };
+    expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual([
+      "get_topic",
+      "search",
+      "toc",
+    ]);
+    const ids = async (query: string) =>
+      (await call("search", { query })).items.map((x: any) => x.topicId);
+    expect(await ids("API")).toEqual(["sdk/intro", "meter/intro"]);
+    expect(await ids("twin")).toEqual(["meter/intro", "sdk/intro"]);
+    expect(await ids("other")).toEqual(["meter/intro"]);
+    expect(await ids("absent")).toEqual([]);
+    const first = await call("toc", { limit: 1 });
+    expect((await call("toc", { cursor: first.nextCursor })).items[0].title).toBe("Meter");
+    const nodes = (await call("toc", { parentId: first.items[0].nodeId })).items;
+    expect(nodes[0].topicId).toBe(nodes[1].topicId);
+    expect(nodes[0].nodeId).not.toBe(nodes[1].nodeId);
+    expect((await call("get_topic", { topicId: nodes[0].topicId })).text).toBe("API API twin");
+    let cursor,
+      whole = "";
+    do {
+      const page = await call("get_topic", { topicId: "sdk/large", cursor });
+      whole += page.text;
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(whole).toBe(text);
+    for (const topicId of ["../", "missing"]) await call("get_topic", { topicId }, true);
+    await call("search", { query: "x".repeat(257) }, true);
+    await call("search", { query: "API", cursor: first.nextCursor }, true);
+    await call("toc", { cursor: "bad" }, true);
+    await call("toc", { parentId: "missing" }, true);
+  } finally {
+    await client.close();
+  }
+  expect(await readdir(root, { recursive: true })).toEqual(before);
+});
+it("rejects raw CHMs, escaping sources, symlinks and unsafe output before writes", async () => {
+  const { root, manifestPath, projectDir, collections } = await setup();
+  await expect(emitLlms({ projectDir, outputDir: join(projectDir, "nested") })).rejects.toThrow(
+    "overlaps",
+  );
+  await symlink(projectDir, join(root, "link"));
+  await expect(emitLlms({ projectDir, outputDir: join(root, "link", "out") })).rejects.toThrow(
+    "Symlink",
+  );
+  await symlink(manifestPath, join(projectDir, "assets.json"));
+  await expect(loadDocs(projectDir)).rejects.toThrow("link");
+  for (const source of ["manual.chm", "../outside"]) {
+    await writeFile(
+      manifestPath,
+      JSON.stringify({ title: "X", collections: [{ ...collections[0], kind: undefined, source }] }),
+    );
+    await expect(loadDocs(root)).rejects.toThrow(/Convert|outside/);
+  }
+  expect(await readdir(root)).not.toContain(".chm-md-staging");
+});
+
+it("budgets complete HTML tables before grouping, rejects stale anchors and retains query strings", async () => {
+  const { root, projectDir, pages, plain, manifestPath } = await setup();
+  const paragraph = "a".repeat(3000) + "\n\n";
+  const table = "<table>\n\n<tr><td>" + "x".repeat(2000) + "</td></tr>\n\n</table>";
+  await writeFile(
+    join(projectDir, "nav.json"),
+    JSON.stringify([
+      { text: "Current", link: "/intro#present" },
+      { text: "Stale", link: "/intro#lost" },
+    ]),
+  );
+  await writeFile(
+    join(pages, "intro.md"),
+    '---\noriginalIds: ["lost"]\nheadingIds: [{"id":"lost"}]\n---\n' +
+      paragraph +
+      table +
+      "\n\n# Present",
+  );
+  const corpus = buildCorpus(await loadProject(projectDir));
+  expect([...chunks(corpus.topics.get("intro")!)].map((c) => c.text)).toEqual([
+    paragraph,
+    table + "\n\n",
+    "# Present",
+  ]);
+  expect(corpus.toc[0]?.anchor).toBe("present");
+  expect(corpus.toc[1]?.anchor).toBeUndefined();
+  expect(corpus.warnings.join()).toContain("Missing anchor");
+  await writeFile(join(plain, "intro.md"), "# Intro");
+  await writeFile(join(plain, "index.md"), "[Details](intro.md?view=all#intro)");
+  const outputDir = join(root, "dest");
+  await emitLlmsWorkspace({ workspace: await resolveWorkspace({ manifestPath }), outputDir });
+  expect(await readFile(join(outputDir, "topics/meter.md"), "utf8")).toContain(
+    "(meter/intro.md?view=all#intro)",
+  );
+  expect(await readFile(join(outputDir, "llms-full.txt"), "utf8")).toContain(
+    "(./topics/meter/intro.md?view=all#intro)",
+  );
+  const tocText = await readFile(join(outputDir, "llms.txt"), "utf8");
+  expect(tocText).not.toContain("#lost");
+  expect(tocText).toContain("sdk/intro.md#present");
+  expect(await readFile(join(outputDir, "topics/sdk/intro.md"), "utf8")).toContain("# Present");
+});
+it("keeps malformed protocol input and oversized response envelopes bounded", async () => {
+  const { root, pages } = await setup();
+  await writeFile(join(pages, "intro.md"), "x".repeat(24000));
+  const id = "a".repeat(50000);
+  const request = {
+    jsonrpc: "2.0",
+    id,
+    method: "tools/call",
+    params: { name: "get_topic", arguments: { topicId: "sdk/intro" } },
+  };
+  const run = spawnSync(process.execPath, [server, root], {
+    input: "{bad json\n" + JSON.stringify(request) + "\n",
+    encoding: "utf8",
+    timeout: 10000,
+  });
+  expect(run.status).toBe(0);
+  expect(run.stderr).toContain("Invalid MCP message");
+  expect(run.stderr.length).toBeLessThan(512);
+  expect(Buffer.byteLength(run.stdout)).toBeLessThanOrEqual(65536);
+  expect(JSON.parse(run.stdout)).toMatchObject({ id, error: { code: -32600 } });
+});
+
+it("validates workspace JSON before resolving collections or staging", async () => {
+  const { root, manifestPath, collections } = await setup();
+  for (const bad of [
+    "{",
+    "null",
+    '{"collections":{}}',
+    '{"title":"Docs","collections":[{"source":123}]}',
+  ]) {
+    await writeFile(manifestPath, bad);
+    await expect(loadDocs(root)).rejects.toThrow();
+  }
+  await writeFile(manifestPath, " ".repeat(1024 * 1024 + 1));
+  await expect(loadDocs(root)).rejects.toThrow("1 MiB");
+  collections[1]!.routePrefix = "sdk";
+  await writeFile(manifestPath, JSON.stringify({ title: "Mixed", collections }));
+  await expect(loadDocs(root)).rejects.toThrow("Duplicate route");
+  expect(await readdir(root)).not.toContain(".chm-md-staging");
+});
+
+it("rewrites nested destinations in source order and preserves malformed frontmatter as prose", async () => {
+  const { root, projectDir, pages, plain, manifestPath } = await setup();
+  const raw = "---\n[not: valid YAML\n---\nHello";
+  await writeFile(join(pages, "intro.md"), raw);
+  expect((await loadDocs(projectDir)).topics.get("intro")!.body).toBe(raw);
+  await writeFile(join(plain, "index.md"), "[![Img](intro.md)](intro.md?more)");
+  const outputDir = join(root, "out");
+  await emitLlmsWorkspace({ workspace: await resolveWorkspace({ manifestPath }), outputDir });
+  expect(await readFile(join(outputDir, "topics/meter.md"), "utf8")).toBe(
+    "[![Img](meter/intro.md)](meter/intro.md?more)",
+  );
+});
+it("keeps a complete block at the exact 4096-byte boundary", async () => {
+  const { projectDir, pages } = await setup();
+  const block = "~~~\n" + "x".repeat(4087) + "\n~~~\n";
+  expect(Buffer.byteLength(block)).toBe(4096);
+  await writeFile(join(pages, "intro.md"), block + "after");
+  const records = [...chunks((await loadDocs(projectDir)).topics.get("intro")!)];
+  expect(records.map((r) => [r.text, r.oversize])).toEqual([
+    [block, false],
+    ["after", false],
+  ]);
+});
+
+it("retains invalid converter-like YAML and rewrites encoded query destinations without shifting spans", async () => {
+  const { root, plain, pages, manifestPath, projectDir } = await setup();
+  const raw = '---\ntitle: "unterminated\nchmTopic: "anything"\n---\nHello';
+  await writeFile(join(pages, "intro.md"), raw);
+  const topic = (await loadDocs(projectDir)).topics.get("intro")!;
+  expect([...chunks(topic)].map((c) => c.text).join("")).toBe(raw);
+  const link = '[query](intro.md?first=1&amp;two=2 "title")';
+  await writeFile(join(plain, "index.md"), link);
+  const outputDir = join(root, "rendered");
+  await emitLlmsWorkspace({ workspace: await resolveWorkspace({ manifestPath }), outputDir });
+  expect(await readFile(join(outputDir, "topics/meter.md"), "utf8")).toBe(
+    link.replace("intro.md", "meter/intro.md"),
+  );
+  expect(await readFile(join(outputDir, "llms-full.txt"), "utf8")).toContain(
+    link.replace("intro.md", "./topics/meter/intro.md"),
+  );
+});
+
+it("ends a split HTML table at its inline closing tag and distinguishes repeated headings", async () => {
+  const { pages, projectDir } = await setup();
+  const table = "<table>\n\ncell</table>\n\n";
+  await writeFile(join(pages, "intro.md"), table + "# Heading\n\na\n\n# Heading\n\nb");
+  const topic = (await loadDocs(projectDir)).topics.get("intro")!;
+  expect(topic.sections.map((s) => s.anchor)).toEqual([null, "heading", "heading-1"]);
+  expect(topic.sections[0]?.text).toBe(table);
+});
+
+it("preserves numeric query entities and ignores anchor lookalikes in code and attributes", async () => {
+  const { root, plain, pages, manifestPath, projectDir } = await setup();
+  const raw =
+    '# Example `{#lost}`\n\n<span data-id="lost" title=\'id="lost"\'></span>\n\n<a id="visible"></a>';
+  await writeFile(join(pages, "intro.md"), raw);
+  const topic = (await loadDocs(projectDir)).topics.get("intro")!;
+  expect(topic.anchors.has("lost")).toBe(false);
+  expect(topic.anchors.has("visible")).toBe(true);
+  await writeFile(join(plain, "intro.md"), "# Introduction");
+  await writeFile(join(plain, "index.md"), "[Details](intro.md?first=1&#38;two=2#introduction)");
+  const outputDir = join(root, "rendered");
+  await emitLlmsWorkspace({ workspace: await resolveWorkspace({ manifestPath }), outputDir });
+  expect(await readFile(join(outputDir, "llms.txt"), "utf8")).not.toContain("#lost");
+  for (const [file, prefix] of [
+    ["topics/meter.md", ""],
+    ["llms-full.txt", "./topics/"],
+  ] as const) {
+    expect(await readFile(join(outputDir, file), "utf8")).toContain(
+      "(" + prefix + "meter/intro.md?first=1&amp;two=2#introduction)",
+    );
+  }
+});

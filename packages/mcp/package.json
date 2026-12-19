@@ -1,0 +1,53 @@
+{
+  "name": "@chm-md/mcp",
+  "version": "0.3.0",
+  "description": "Search local CHM documentation over MCP stdio",
+  "type": "module",
+  "license": "LGPL-2.1-only",
+  "engines": {
+    "node": ">=24"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/josh-hemphill/chm-markdown-transpiler.git",
+    "directory": "packages/mcp"
+  },
+  "homepage": "https://github.com/josh-hemphill/chm-markdown-transpiler#readme",
+  "bugs": {
+    "url": "https://github.com/josh-hemphill/chm-markdown-transpiler/issues"
+  },
+  "keywords": [
+    "chm",
+    "markdown",
+    "mcp"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepublishOnly": "pnpm run build"
+  },
+  "dependencies": {
+    "@chm-md/core": "workspace:*",
+    "@chm-md/shared": "workspace:*",
+    "@chm-md/corpus": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.26.0",
+    "zod": "^4"
+  },
+  "bin": {
+    "chm-md-mcp": "./dist/main.js"
+  }
+}

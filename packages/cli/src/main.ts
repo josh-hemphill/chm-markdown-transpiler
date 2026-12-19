@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { createRequire } from "node:module";
+import { emitLlms, emitLlmsWorkspace } from "@chm-md/emit-llms";
 import { Command } from "commander";
 import {
   convertChm,
@@ -72,12 +74,13 @@ function buildConvertOptions(
   };
 }
 
+const packageVersion: string = createRequire(import.meta.url)("../package.json").version;
 const program = new Command();
 
 program
   .name("chm-md")
   .description("Convert CHM archives to markdown projects and static sites")
-  .version("0.1.0")
+  .version(packageVersion)
   .option("-v, --verbose", "Verbose output")
   .option("-d, --debug", "Debug output (implies --verbose)")
   .option("-q, --quiet", "Errors only")
@@ -217,10 +220,10 @@ program
 
 program
   .command("emit")
-  .description("Emit a static site from a MarkdownProject directory or workspace manifest")
-  .argument("<emitter>", "Emitter name (vitepress)")
+  .description("Emit documentation from a MarkdownProject directory or workspace manifest")
+  .argument("<emitter>", "Emitter name (vitepress or llms)")
   .argument("[target]", "MarkdownProject directory, workspace JSON, or directory containing docs-workspace.json")
-  .requiredOption("-o, --output <dir>", "Output site directory")
+  .requiredOption("-o, --output <dir>", "Output directory")
   .option("--workspace <file>", "Workspace manifest path (alternative to positional target)")
   .option("--no-lint", "Skip markdownlint when converting CHM workspace entries")
   .option("--markdownlint-config <file>", "Markdownlint config for CHM workspace entries")
@@ -239,7 +242,7 @@ program
     const globals = (command.parent ?? command).opts() as GlobalOptions;
     const logger = createCliLogger({ level: resolveLogLevel(globals) });
 
-    if (emitter !== "vitepress") {
+    if (emitter !== "vitepress" && emitter !== "llms") {
       logger.error(`Unsupported emitter: ${emitter}`);
       process.exitCode = 1;
       return;
@@ -253,7 +256,8 @@ program
     }
 
     try {
-      logger.phaseStart("emit");
+      if (emitter === "llms") logger.info("emitting llms…");
+      else logger.phaseStart("emit");
       const workspacePath = resolveWorkspaceManifestPath(emitTarget);
       if (workspacePath) {
         const onProgress =
@@ -273,10 +277,11 @@ program
         }
 
         const resolved = await resolveWorkspace({
+          preservePageBody: emitter === "llms",
           manifestPath: workspacePath,
           ...convertOptions,
         });
-        const summary = await emitVitePressWorkspace({
+        const summary = await (emitter === "llms" ? emitLlmsWorkspace : emitVitePressWorkspace)({
           workspace: resolved,
           outputDir: options.output,
           workspaceManifestPath: workspacePath,
@@ -297,7 +302,7 @@ program
         return;
       }
 
-      const summary = await emitVitePress({
+      const summary = await (emitter === "llms" ? emitLlms : emitVitePress)({
         projectDir: emitTarget,
         outputDir: options.output,
         onWarning: (warning) => logger.verbose(`${warning.code}: ${warning.message}`),

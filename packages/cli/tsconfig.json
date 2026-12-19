@@ -9,6 +9,7 @@
     { "path": "../shared" },
     { "path": "../extract" },
     { "path": "../core" },
+    { "path": "../emit-llms" },
     { "path": "../emit-vitepress" }
   ],
   "include": ["src/**/*.ts"],

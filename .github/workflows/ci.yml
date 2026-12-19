@@ -25,3 +25,4 @@ jobs:
       - run: pnpm test
         env:
           CI: true
+      - run: pnpm run smoke:packed

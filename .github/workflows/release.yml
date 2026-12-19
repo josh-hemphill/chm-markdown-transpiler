@@ -41,6 +41,16 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
 
+      - run: pnpm typecheck
+      - run: pnpm test
+        env:
+          CI: true
+      - run: pnpm run smoke:packed
+      - name: Require matching release tag
+        run: |
+          test "$GITHUB_REF_TYPE" = tag
+          node scripts/check-release.mjs "$GITHUB_REF_NAME"
+
       - name: Publish to npm
         run: pnpm release
         env:
@@ -48,3 +58,4 @@ jobs:
           # Explicitly clear token auth so npm uses OIDC instead.
           NODE_AUTH_TOKEN: ""
           NPM_TOKEN: ""
+          NPM_CONFIG_PROVENANCE: "true"

@@ -158,8 +158,16 @@ export async function loadProject(projectDir: string): Promise<LoadedProject> {
         continue;
       }
       const raw = await readFile(fullPath, "utf8");
-      const parsed = matter(raw);
-      const frontmatter = parseFrontmatter(parsed.data as Record<string, unknown>);
+      let data: Record<string, unknown> = {};
+      if (/^---[ \t]*\r?\n/.test(raw)) {
+        try {
+          data = matter(raw, {}).data;
+        } catch {
+          // A leading thematic break can introduce ordinary, non-YAML text.
+          // Preserve the raw body and let consumers fall back to the route.
+        }
+      }
+      const frontmatter = parseFrontmatter(data);
       const route = relative.replace(/\.md$/i, "").replace(/\\/g, "/");
       pages.push({
         route: route === "index" ? "index" : route,

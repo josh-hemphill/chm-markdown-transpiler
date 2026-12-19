@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+const packageVersion: string = createRequire(import.meta.url)("../package.json").version;
 export type ChmFileKind =
   | "html"
   | "css"
@@ -137,7 +139,7 @@ export interface MarkdownProject {
   warnings: ConversionWarning[];
 }
 
-export const CONVERTER_VERSION = "0.1.0";
+export const CONVERTER_VERSION = packageVersion;
 
 export type PipelinePhase = "extract" | "convert" | "write" | "emit";
 

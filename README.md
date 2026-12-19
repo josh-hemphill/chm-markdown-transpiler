@@ -23,7 +23,7 @@ Requires **Node.js ≥ 24**.
 - **CHM extraction**: `[chmlib-ts](https://github.com/dmihal/chmlib-ts)` (LGPL-2.1 port of chmlib)
 - **HTML → Markdown**: Turndown + GFM tables plugin
 - **Site IR**: neutral `MarkdownProject` format with nav/index/warnings sidecars
-- **Emitter**: VitePress (first emitter; more can be added later)
+- **Emitter**: VitePress and standalone AI documentation
 
 
 
@@ -40,10 +40,33 @@ This project is LGPL-2.1 because it depends on `chmlib-ts`, which is LGPL-2.1. D
 | `@chm-md/extract`        | CHM extraction wrapper around `chmlib-ts`   |
 | `@chm-md/core`           | HTML→Markdown conversion and project writer |
 | `@chm-md/emit-vitepress` | VitePress site emitter                      |
+| `@chm-md/corpus`         | Topic hierarchy and retrieval chunks        |
+| `@chm-md/emit-llms`      | Linked Markdown and JSONL exports           |
+| `@chm-md/mcp`            | Local stdio search and navigation          |
 | `@chm-md/cli`            | `chm-md` command-line interface             |
 
 
 
+
+## Local documentation search and AI exports
+
+After a workspace build, use a fresh export directory and a converted project.
+
+```bash
+pnpm chm-md convert ./fixtures/PowerCollections.chm -o ./out-project
+pnpm chm-md emit llms ./out-project -o ./out/ai --report ./out/run.json
+node packages/mcp/dist/main.js ./out-project
+```
+
+The last command starts a stdio MCP server. Configure your client to launch
+it with absolute paths. The server can read converted projects without an
+export. For workspace inputs, convert any raw CHM entries first and point
+the manifest to those project directories. Existing v0.3 projects load
+without migration. The new version stamp invalidates old conversion caches
+once. VitePress output remains independent.
+
+See [retrieval schema](packages/corpus/README.md), [export layout](packages/emit-llms/README.md)
+and [server tools](packages/mcp/README.md). These features are pending release.
 
 ## CLI
 
@@ -133,11 +156,11 @@ await emitVitePress({ projectDir: "./out-project", outputDir: "./site" });
 
 
 
-## Limitations (v0.1)
+## Limitations
 
 - `/$FIftiMain` full-text search index is not extracted
 - CHM keyword `index.json` is not merged into VitePress local search
-- VitePress is the only supported emitter
+- LLMS exports include Markdown topics and omit binary assets and downloads
 - Complex or spanned tables may remain as HTML with warnings
 
 
@@ -157,5 +180,7 @@ pnpm typecheck
 .chm -> @chm-md/extract -> ChmBundle
 ChmBundle -> @chm-md/core -> MarkdownProject
 MarkdownProject -> @chm-md/emit-vitepress -> VitePress site
+MarkdownProject -> @chm-md/corpus -> @chm-md/emit-llms -> Markdown and JSONL
+MarkdownProject -> @chm-md/corpus -> @chm-md/mcp -> stdio tools
 ```
 

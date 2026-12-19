@@ -51,6 +51,7 @@
     "@chm-md/emit-vitepress": "workspace:*",
     "@chm-md/extract": "workspace:*",
     "@chm-md/shared": "workspace:*",
-    "commander": "catalog:"
+    "commander": "catalog:",
+    "@chm-md/emit-llms": "workspace:*"
   }
 }

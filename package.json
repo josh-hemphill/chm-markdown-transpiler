@@ -14,7 +14,8 @@
     "chm-md": "node packages/cli/dist/main.js",
     "changeset": "changeset",
     "version-packages": "changeset version",
-    "release": "pnpm build && changeset publish"
+    "release": "pnpm build && changeset publish",
+    "smoke:packed": "node scripts/smoke.mjs"
   },
   "devDependencies": {
     "@changesets/cli": "^2.29.5",
@@ -23,6 +24,10 @@
     "@chm-md/emit-vitepress": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "@chm-md/corpus": "workspace:*",
+    "@chm-md/emit-llms": "workspace:*",
+    "@chm-md/mcp": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.26.0"
   }
 }

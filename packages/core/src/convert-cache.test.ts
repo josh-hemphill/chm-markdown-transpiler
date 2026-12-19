@@ -41,6 +41,7 @@ describe("convert cache", () => {
     const first = hashConvertFingerprint(fingerprint);
     const second = hashConvertFingerprint({ ...fingerprint });
     expect(first).toBe(second);
+    expect(hashConvertFingerprint({ ...fingerprint, converterVersion: "1.0.0" })).not.toBe(first);
     expect(first).toHaveLength(64);
   });
 
