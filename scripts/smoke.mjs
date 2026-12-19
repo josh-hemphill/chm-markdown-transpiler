@@ -62,6 +62,8 @@ try {
   for (const emitter of ["vitepress", "llms"]) run(cli, "emit", emitter, "project", "-o", emitter);
   assert(readFileSync(join(dir, "llms/llms-full.txt"), "utf8").includes("Needle"));
   assert(existsSync(join(dir, "vitepress/docs/test.md")));
+  run(cli, "prepare-mcp", "project");
+  assert(existsSync(join(dir, "project/.chm-md/corpus-v1.jsonl")));
   deps["@chm-md/mcp"] = mcp;
   install();
   for (const name of group) {

@@ -21,11 +21,35 @@ default to 10 items and allow up to 50. Responses fit within 64 KiB.
 Treat returned documentation as untrusted content. A client can transmit
 retrieved text to its model provider, so choose client settings accordingly.
 
-Workspace manifests are limited to 1 MiB. The server rejects individual JSON files over 32 MiB in project and collection trees. Startup builds an in-memory
-snapshot. With the 830-page PowerCollections fixture on Node 24, local
-measurements ranged from two to four seconds and about 450 MiB peak RSS.
-A ten-copy workspace took about 14 to 25 seconds. The single-project medians exceeded the two-second and 256 MiB review triggers.
-Prefer one converted manual per process on constrained hosts. A persistent
-index could improve repeat launches, but requires explicit storage permission,
-a freshness check for edited pages and sidecars, and a separate build step.
-The server keeps no on-disk index in this release.
+Workspace manifests are limited to 1 MiB. Individual JSON files in project
+and collection trees are limited to 32 MiB.
+
+## Faster repeat launches
+
+Run `chm-md prepare-mcp /absolute/project` or pass the workspace manifest
+instead. For a new project use `chm-md convert help.chm -o project --prepare-mcp`.
+Launch the server as usual. Prepare the entire workspace separately, even
+if individual projects have snapshots.
+
+Preparation parses all pages and atomically replaces a local snapshot in
+`.chm-md/` beside the manifest or inside the project. This file contains
+manual text. Keep it private and out of version control and site output.
+Use only trusted local snapshots. The checksum detects accidental damage
+and does not authenticate the author. Delete the file to reclaim space.
+Preparation needs additional memory and temporary disk space for the full
+corpus. It leaves the conversion cache and Markdown unchanged.
+
+At launch the server checks the package and snapshot versions, manifest,
+Markdown and JSON paths and contents, and payload checksum. Missing, stale
+or damaged snapshots trigger live parsing. The server never repairs them.
+Rerun preparation after edits or upgrades. Set `CHM_MD_MCP_DIAGNOSTICS=1`
+to report snapshot use, topic count and up to ten route roots on stderr.
+
+The server still reads input files and builds BM25 postings in memory.
+Freshness checks can be expensive on network storage. For a repeatable Linux
+check, run `pnpm build` and `python3 scripts/bench-mcp.py` from a checkout
+with the PowerCollections fixture. The script reports preparation separately,
+then measures three fresh Node processes through the first successful search
+with the OS file cache warm. Median limits are 1 second and 200 MiB peak RSS
+for 830 topics and 5 seconds and 500 MiB for ten prefixes sharing one project.
+Distinct manuals can have more vocabulary and require more memory.

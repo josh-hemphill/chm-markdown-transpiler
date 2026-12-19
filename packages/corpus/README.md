@@ -19,3 +19,11 @@ Example record with abbreviated digest:
 ```json
 {"schemaVersion":1,"topicId":"sdk/intro","chunkId":"abc…","ordinal":0,"title":"Intro","source":"intro.md","keywords":["API"],"tocPaths":[["SDK","Intro"]],"headingPath":[],"anchor":null,"startByte":0,"endByte":3,"text":"API","oversize":false}
 ```
+
+The optional `@chm-md/corpus/prepared` entry point exports `prepareDocs(target)`
+and `loadServerDocs(target)`. The first writes a private project or workspace
+snapshot and returns its path. The second returns `{ docs, prepared }` and
+performs no writes. Only fields needed for MCP are retained. Use `loadDocs`
+for the complete live corpus. Snapshot v1 stores a version and checksums,
+a TOC line and one JSON record per topic with UTF-16 section lengths into
+a single body. This internal format is separate from exported RAG chunks.

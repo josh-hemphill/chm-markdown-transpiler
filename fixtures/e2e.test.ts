@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { loadServerDocs } from "@chm-md/corpus/prepared";
 import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, writeFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -39,6 +41,15 @@ describe("end-to-end chm pipeline", () => {
     });
     expect(forced.cacheHit).toBe(false);
     expect(forced.convertHash).toBe(first.convertHash);
+
+    // Preparation also runs on a conversion cache hit.
+    execFileSync(process.execPath, [
+      join(rootDir, "packages/cli/dist/main.js"), "convert", chmPath,
+      "-o", projectDir, "--no-lint", "--prepare-mcp",
+    ]);
+    const snapshot = await loadServerDocs(projectDir);
+    expect(snapshot.prepared).toBe(true);
+    expect(snapshot.docs.topics.size).toBe(first.pageCount);
 
     // Reuse the real conversion cache via the normal mixed-workspace path.
     const manifestPath = join(root, "docs-workspace.json");

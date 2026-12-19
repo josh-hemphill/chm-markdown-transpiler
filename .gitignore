@@ -7,3 +7,4 @@ site/
 *.chm
 !fixtures/**/*.chm
 out-project/
+.chm-md/

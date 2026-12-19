@@ -52,6 +52,7 @@
     "@chm-md/extract": "workspace:*",
     "@chm-md/shared": "workspace:*",
     "commander": "catalog:",
-    "@chm-md/emit-llms": "workspace:*"
+    "@chm-md/emit-llms": "workspace:*",
+    "@chm-md/corpus": "workspace:*"
   }
 }

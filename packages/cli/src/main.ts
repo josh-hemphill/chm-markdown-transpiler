@@ -93,7 +93,21 @@ program
   });
 
 program
+  .command("prepare-mcp <target>")
+  .description("Prepare a local MCP snapshot for a project or workspace")
+  .action(async (target: string) => {
+    try {
+      const { prepareDocs } = await import("@chm-md/corpus/prepared");
+      console.log(await prepareDocs(target));
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "Preparation failed");
+      process.exitCode = 1;
+    }
+  });
+
+program
   .command("convert")
+  .option("--prepare-mcp", "Prepare a local MCP snapshot after conversion")
   .description("Convert a CHM file to a MarkdownProject directory")
   .argument("<chm>", "Path to the .chm file")
   .requiredOption("-o, --output <dir>", "Output project directory")
@@ -105,7 +119,7 @@ program
   .option("--prefer-binary-toc", "Prefer binary TOC over text .hhc when available")
   .option("--prefer-binary-index", "Prefer binary keyword index over text .hhk when available")
   .option("--report <file>", "Write JSON run summary to file")
-  .action(async (chm: string, options: { output: string; lint: boolean; markdownlintConfig?: string; fix?: boolean; tableChrome: string; force?: boolean; preferBinaryToc?: boolean; preferBinaryIndex?: boolean; report?: string }, command) => {
+  .action(async (chm: string, options: { prepareMcp?: boolean; output: string; lint: boolean; markdownlintConfig?: string; fix?: boolean; tableChrome: string; force?: boolean; preferBinaryToc?: boolean; preferBinaryIndex?: boolean; report?: string }, command) => {
     const globals = (command.parent ?? command).opts() as GlobalOptions;
     const logger = createCliLogger({ level: resolveLogLevel(globals) });
     const onProgress =
@@ -143,6 +157,10 @@ program
       });
 
       printConvertSummary(logger, summary);
+      if (options.prepareMcp && !summary.errorCount) {
+        const { prepareDocs } = await import("@chm-md/corpus/prepared");
+        await prepareDocs(options.output);
+      }
 
       if (options.report) {
         await writeRunReport(options.report, summary);

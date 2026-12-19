@@ -58,6 +58,8 @@ pnpm chm-md emit llms ./out-project -o ./out/ai --report ./out/run.json
 node packages/mcp/dist/main.js ./out-project
 ```
 
+For faster repeated launches, run `node packages/cli/dist/main.js prepare-mcp ./out-project` once before starting MCP. The snapshot contains the full manual. Keep it private.
+
 The last command starts a stdio MCP server. Configure your client to launch
 it with absolute paths. The server can read converted projects without an
 export. For workspace inputs, convert any raw CHM entries first and point
