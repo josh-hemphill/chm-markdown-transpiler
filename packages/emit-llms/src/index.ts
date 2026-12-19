@@ -1,7 +1,7 @@
 import { lstat, mkdir, readdir, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, posix, resolve, relative, sep } from "node:path";
 import { loadProject } from "@chm-md/core";
-import { buildCorpus, chunks, type Toc, type Topic, type Corpus } from "@chm-md/corpus";
+import { buildCorpus, chunks, resolveAnchor, type Toc, type Topic, type Corpus } from "@chm-md/corpus";
 import type {
   ResolvedWorkspace,
   EmitRunSummary,
@@ -68,7 +68,8 @@ function render(topic: Topic, corpus: Corpus, full: boolean) {
     const dest = full
       ? "./topics/" + target.topicId + ".md"
       : posix.relative(posix.dirname(topic.topicId), target.topicId + ".md");
-    const hash = fragment && target.anchors.has(fragment) ? "#" + encodeURIComponent(fragment) : "";
+    const anchor = fragment && resolveAnchor(target, fragment);
+    const hash = anchor ? "#" + url(anchor) : "";
     if (fragment && !hash) corpus.warnings.push("Missing anchor: " + href);
     body = body.slice(0, start) + url(dest) + query + hash + body.slice(end);
   }
@@ -117,7 +118,7 @@ async function emit(
               "](./topics/" +
               url(n.topicId) +
               ".md" +
-              (n.anchor ? "#" + encodeURIComponent(n.anchor) : "") +
+              (n.anchor ? "#" + url(n.anchor) : "") +
               ")"
             : text),
       );

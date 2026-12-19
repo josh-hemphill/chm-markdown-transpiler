@@ -160,6 +160,15 @@ it("uses actual stdio, ranks unequal scores before lexical ties, paginates and r
     expect(await ids("twin")).toEqual(["meter/intro", "sdk/intro"]);
     expect(await ids("other")).toEqual(["meter/intro"]);
     expect(await ids("absent")).toEqual([]);
+    const hit = await call("search", { query: "API", limit: 1 });
+    expect(hit.items[0].topicId).toBe("sdk/intro");
+    expect((await call("search", { query: "API", cursor: hit.nextCursor })).items[0].topicId).toBe(
+      "meter/intro",
+    );
+    await call("search", { query: "twin", cursor: hit.nextCursor }, true);
+    await call("search", { query: "API", cursor: hit.nextCursor + "x" }, true);
+    await call("search", { query: "  " }, true);
+    await call("toc", { limit: 51 }, true);
     const first = await call("toc", { limit: 1 });
     expect((await call("toc", { cursor: first.nextCursor })).items[0].title).toBe("Meter");
     const nodes = (await call("toc", { parentId: first.items[0].nodeId })).items;
@@ -174,6 +183,9 @@ it("uses actual stdio, ranks unequal scores before lexical ties, paginates and r
       cursor = page.nextCursor;
     } while (cursor);
     expect(whole).toBe(text);
+    const slice = await call("get_topic", { topicId: "sdk/large" });
+    await call("get_topic", { topicId: "meter/intro", cursor: slice.nextCursor }, true);
+    await call("toc", { parentId: first.items[0].nodeId, cursor: first.nextCursor }, true);
     for (const topicId of ["../", "missing"]) await call("get_topic", { topicId }, true);
     await call("search", { query: "x".repeat(257) }, true);
     await call("search", { query: "API", cursor: first.nextCursor }, true);
@@ -360,4 +372,60 @@ it("preserves numeric query entities and ignores anchor lookalikes in code and a
       "(" + prefix + "meter/intro.md?first=1&amp;two=2#introduction)",
     );
   }
+});
+
+it.each([
+  ["manifest.json", { siteMeta: null }],
+  ["nav.json", [{ text: "A", children: [{ link: 42 }] }]],
+  ["index.json", [{ keyword: "valid", pageRoute: 12 }]],
+  ["warnings.json", {}],
+  ["assets.json", [{ sourcePath: "missing target" }]],
+  ["downloads.json", null],
+])("diagnoses malformed legacy sidecar %s at load time", async (file, invalid) => {
+  const { projectDir } = await setup();
+  await writeFile(join(projectDir, file), JSON.stringify(invalid));
+  await expect(loadProject(projectDir)).rejects.toThrow(file);
+});
+it("synthesizes missing sidecars for nested legacy assets and downloads", async () => {
+  const { projectDir } = await setup();
+  for (const dir of ["assets", "downloads"]) {
+    await mkdir(join(projectDir, dir, "doc"), { recursive: true });
+    await writeFile(join(projectDir, dir, "doc", "X.PNG"), "data");
+  }
+  const project = await loadProject(projectDir);
+  expect(project.assets).toMatchObject([{ projectPath: "/assets/doc/X.PNG", kind: "image" }]);
+  expect(project.downloads).toMatchObject([{ projectPath: "/downloads/doc/X.PNG", fileName: "X.PNG" }]);
+});
+it.each(["../escape", "a//b", "a/./b", "a\\b"])(
+  "rejects unsafe workspace prefix %s before staging",
+  async (routePrefix) => {
+    const { manifestPath, collections, root } = await setup();
+    await writeFile(
+      manifestPath,
+      JSON.stringify({ title: "Bad", collections: [{ ...collections[0], routePrefix }] }),
+    );
+    await expect(resolveWorkspace({ manifestPath })).rejects.toThrow("Invalid collection");
+    expect(await readdir(root)).not.toContain(".chm-md-staging");
+  },
+);
+it("bounds project JSON on both direct and workspace MCP startup", async () => {
+  const { root, projectDir } = await setup();
+  const { truncate } = await import("node:fs/promises");
+  await truncate(join(projectDir, "nav.json"), 32 * 1024 * 1024 + 1);
+  for (const target of [root, projectDir]) await expect(loadDocs(target)).rejects.toThrow("32 MiB");
+});
+it("resolves encoded Unicode anchors once and warns on malformed escapes", async () => {
+  const { root, projectDir, pages } = await setup();
+  await writeFile(join(pages, "intro.md"), "# Café\n\n[Go](#caf%C3%A9)\n\n[Bad](#%xx)");
+  await writeFile(
+    join(projectDir, "nav.json"),
+    JSON.stringify([{ text: "Coffee", link: "/intro#caf%C3%A9" }]),
+  );
+  const outputDir = join(root, "coffee"),
+    messages: string[] = [];
+  await emitLlms({ projectDir, outputDir, onWarning: (w) => messages.push(w.message) });
+  for (const file of ["llms.txt", "llms-full.txt", "topics/intro.md"]) {
+    expect(await readFile(join(outputDir, file), "utf8")).toContain("intro.md#caf%C3%A9");
+  }
+  expect(messages.join()).toContain("Missing anchor: #%xx");
 });

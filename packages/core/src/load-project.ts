@@ -55,7 +55,11 @@ async function loadJsonSidecar<T>(projectDir: string, filename: string): Promise
   if (!existsSync(path)) {
     return null;
   }
-  return JSON.parse(await readFile(path, "utf8")) as T;
+  const entries = JSON.parse(await readFile(path, "utf8"));
+  if (!Array.isArray(entries) || entries.some((entry) => typeof entry?.projectPath !== "string")) {
+    throw new Error("Invalid project sidecar: " + filename);
+  }
+  return entries as T;
 }
 
 async function synthesizeAssetsFromDisk(projectDir: string): Promise<MarkdownAsset[]> {
@@ -137,6 +141,32 @@ export async function loadProject(projectDir: string): Promise<LoadedProject> {
   const nav = JSON.parse(navRaw) as MarkdownProject["nav"];
   const index = JSON.parse(indexRaw) as MarkdownProject["index"];
   const warnings = JSON.parse(warningsRaw) as MarkdownProject["warnings"];
+
+  if (!manifest?.siteMeta || typeof manifest.siteMeta !== "object" || Array.isArray(manifest.siteMeta)) {
+    throw new Error("Invalid project metadata in manifest.json");
+  }
+  if (
+    !Array.isArray(index) ||
+    index.some(
+      (e) =>
+        typeof e?.keyword !== "string" || (e.pageRoute !== undefined && typeof e.pageRoute !== "string"),
+    )
+  ) {
+    throw new Error("Invalid entries in index.json");
+  }
+  if (!Array.isArray(warnings) || warnings.some((w) => typeof w?.code !== "string")) {
+    throw new Error("Invalid entries in warnings.json");
+  }
+  function validateNav(nodes: MarkdownProject["nav"], depth = 0) {
+    if (!Array.isArray(nodes) || depth > 256) throw new Error("Invalid tree in nav.json");
+    for (const node of nodes) {
+      if (typeof node?.text !== "string" || (node.link !== undefined && typeof node.link !== "string")) {
+        throw new Error("Invalid node in nav.json");
+      }
+      if (node.children !== undefined) validateNav(node.children, depth + 1);
+    }
+  }
+  validateNav(nav);
 
   const pagesDir = join(projectDir, "pages");
   if (!existsSync(pagesDir)) {

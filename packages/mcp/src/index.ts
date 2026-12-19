@@ -25,6 +25,9 @@ const workspaceSchema = z.object({
 
 async function checkPath(file: string, recursive = false) {
   const info = await lstat(file);
+  if (info.isFile() && /\.json$/i.test(file) && info.size > 32 * 1024 * 1024) {
+    throw Error("Project JSON exceeds 32 MiB");
+  }
   if (info.isSymbolicLink() || (!info.isFile() && !info.isDirectory()))
     throw Error("Unsupported link or special file");
   if (recursive && info.isDirectory())

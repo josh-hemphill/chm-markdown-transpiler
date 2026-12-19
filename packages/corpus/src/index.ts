@@ -210,6 +210,17 @@ export function* chunks(topic: Topic) {
     };
   }
 }
+/** Match a literal ID first, then try a percent-encoded fragment exactly once. */
+export function resolveAnchor(topic: Topic, fragment: string) {
+  if (topic.anchors.has(fragment)) return fragment;
+  try {
+    const decoded = decodeURIComponent(fragment);
+    return topic.anchors.has(decoded) ? decoded : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function buildCorpus(input: MarkdownProject | ResolvedWorkspace): Corpus {
   const topics = new Map<string, Topic>(),
     all = new Map<string, Topic>();
@@ -250,8 +261,8 @@ export function buildCorpus(input: MarkdownProject | ResolvedWorkspace): Corpus 
           topics.set(topic.topicId, topic);
           topic.tocPaths.push(breadcrumb);
           if (fragment) {
-            if (topic.anchors.has(fragment)) node.anchor = fragment;
-            else warnings.push("Missing anchor: " + link);
+            node.anchor = resolveAnchor(topic, fragment);
+            if (!node.anchor) warnings.push("Missing anchor: " + link);
           }
         } else warnings.push("Missing topic: " + link);
       }

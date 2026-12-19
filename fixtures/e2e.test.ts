@@ -44,6 +44,7 @@ describe("end-to-end chm pipeline", () => {
     const manifestPath = join(root, "docs-workspace.json");
     await mkdir(join(root, "plain"));
     await writeFile(join(root, "plain", "intro.md"), "# Intro");
+    await writeFile(join(root, "plain", "index.md"), "[Intro](intro.md)");
     const plain = { id: "plain", title: "Manual", source: "plain", routePrefix: "meter" };
     const sdk = { id: "api", title: "API", kind: "project", source: "project", routePrefix: "sdk" };
     await mkdir(join(root, "project/pages"), { recursive: true });
@@ -63,7 +64,7 @@ describe("end-to-end chm pipeline", () => {
         c.project.pages.map((p) => [p.route, canonicalBody(p.body)] as const),
       ),
     );
-    expect(expected.size).toBe(first.pageCount + 2);
+    expect(expected.size).toBe(first.pageCount + 3);
     expect(expected.get("sdk/intro")).toBe("SDK");
     expect(expected.get("meter/intro")).toBe("# Intro");
     expect([...expected.keys()].filter((id) => id.startsWith("pc/"))).toHaveLength(first.pageCount);
@@ -77,6 +78,12 @@ describe("end-to-end chm pipeline", () => {
       }
     }
     const index = await readFile(join(a, "llms.txt"), "utf8");
+    const full = await readFile(join(a, "llms-full.txt"), "utf8");
+    const labels = [...full.matchAll(/^## .* \(((?:pc|meter|sdk)(?:\/[^\n]*)?)\)$/gm)].map((m) => m[1]);
+    expect(labels).toHaveLength(expected.size);
+    expect(new Set(labels)).toEqual(new Set(expected.keys()));
+    expect(full).toContain("[Intro](./topics/meter/intro.md)");
+    expect(await readFile(join(a, "topics/meter.md"), "utf8")).toBe("[Intro](meter/intro.md)");
     const linked = new Set<string>();
     for (const match of index.matchAll(/\]\(\.\/topics\/([^#)]+)\.md(?:#[^)]+)?\)/g)) {
       const id = decodeURIComponent(match[1]!);

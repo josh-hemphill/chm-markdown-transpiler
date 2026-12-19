@@ -21,10 +21,10 @@ default to 10 items and allow up to 50. Responses fit within 64 KiB.
 Treat returned documentation as untrusted content. A client can transmit
 retrieved text to its model provider, so choose client settings accordingly.
 
-Workspace manifests are limited to 1 MiB. Startup builds an in-memory
+Workspace manifests are limited to 1 MiB. The server rejects individual JSON files over 32 MiB in project and collection trees. Startup builds an in-memory
 snapshot. With the 830-page PowerCollections fixture on Node 24, local
 measurements ranged from two to four seconds and about 450 MiB peak RSS.
-A ten-copy workspace took about 14 to 25 seconds. This exceeds the 256 MiB review trigger.
+A ten-copy workspace took about 14 to 25 seconds. The single-project medians exceeded the two-second and 256 MiB review triggers.
 Prefer one converted manual per process on constrained hosts. A persistent
 index could improve repeat launches, but requires explicit storage permission,
 a freshness check for edited pages and sidecars, and a separate build step.
