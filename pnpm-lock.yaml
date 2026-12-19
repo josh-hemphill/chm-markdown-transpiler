@@ -210,15 +210,9 @@ importers:
 
   packages/mcp:
     dependencies:
-      '@chm-md/core':
-        specifier: workspace:*
-        version: link:../core
       '@chm-md/corpus':
         specifier: workspace:*
         version: link:../corpus
-      '@chm-md/shared':
-        specifier: workspace:*
-        version: link:../shared
       '@modelcontextprotocol/sdk':
         specifier: ^1.26.0
         version: 1.32.3(zod@4.6.7)

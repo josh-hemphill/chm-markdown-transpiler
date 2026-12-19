@@ -35,7 +35,7 @@ const workspaceSchema = z.object({
     .min(1),
 });
 
-const version = "corpus-v1:" + createRequire(import.meta.url)("../package.json").version;
+const version = "corpus-v1:sections-2:" + createRequire(import.meta.url)("../package.json").version;
 const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
 function check(file: string) {
@@ -44,6 +44,16 @@ function check(file: string) {
     throw Error("Project JSON exceeds 32 MiB");
   if (!info.isFile() && !info.isDirectory()) throw Error("Unsupported link or special file");
   return info;
+}
+// existsSync follows symlinks, so a dangling link would look like a cache miss.
+function checkedExists(file: string) {
+  try {
+    check(file);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
 }
 function parents(path: string) {
   if (dirname(path) !== path) parents(dirname(path));
@@ -124,9 +134,8 @@ export async function prepareDocs(target: string) {
   const { cache, fingerprint } = input;
   if (inspect(target).fingerprint !== fingerprint) throw Error("Source changed during preparation");
   const dir = dirname(cache);
-  if (!existsSync(dir)) mkdirSync(dir, { mode: 0o700 });
-  check(dir);
-  if (existsSync(cache)) check(cache);
+  if (!checkedExists(dir)) mkdirSync(dir, { mode: 0o700 });
+  checkedExists(cache);
   const temp = cache + "." + randomUUID();
   try {
     writeFileSync(
@@ -159,10 +168,7 @@ const rowSchema = z.object({
 });
 
 function readSnapshot({ cache, fingerprint }: Input): ServerDocs | undefined {
-  if (!existsSync(dirname(cache))) return;
-  check(dirname(cache));
-  if (!existsSync(cache)) return;
-  check(cache);
+  if (!checkedExists(dirname(cache)) || !checkedExists(cache)) return;
   try {
     const bytes = readFileSync(cache);
     const header = bytes.indexOf(10);

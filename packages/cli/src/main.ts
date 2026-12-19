@@ -98,7 +98,8 @@ program
   .action(async (target: string) => {
     try {
       const { prepareDocs } = await import("@chm-md/corpus/prepared");
-      console.log(await prepareDocs(target));
+      const cache = await prepareDocs(target);
+      if (!program.opts<GlobalOptions>().quiet) console.log(cache);
     } catch (error) {
       console.error(error instanceof Error ? error.message : "Preparation failed");
       process.exitCode = 1;

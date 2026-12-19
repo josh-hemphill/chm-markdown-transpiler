@@ -588,3 +588,101 @@ it("rejects a linked workspace cache directory for read and preparation", async 
   await expect(loadServerDocs(root)).rejects.toThrow(/link/);
   await expect(prepareDocs(root)).rejects.toThrow(/link/);
 });
+
+it("ignores closing tags in comments and attributes inside oversized HTML tables", async () => {
+  const { projectDir, pages } = await setup();
+  const table =
+    '<table>\n<tr><td title="</table>"><!-- </table> --></td></tr>\n\n<tr><td>' +
+    "x".repeat(5100) +
+    "</td></tr>\n</table>\n\n";
+  await writeFile(join(pages, "intro.md"), table + "# After");
+  const records = [...chunks((await loadDocs(projectDir)).topics.get("intro")!)];
+  expect(records.map((r) => r.text)).toEqual([table, "# After"]);
+  expect(records[0]?.oversize).toBe(true);
+});
+
+it("keeps headings and byte budgets after a commented opening table tag", async () => {
+  const { projectDir, pages } = await setup();
+  const parts = ["<!-- <table> -->\n\n", "# Heading\n\n" + "y".repeat(2600) + "\n\n", "z".repeat(2600)];
+  await writeFile(join(pages, "intro.md"), parts.join(""));
+  const records = [...chunks((await loadDocs(projectDir)).topics.get("intro")!)];
+  expect(records.map((r) => r.text)).toEqual(parts);
+  expect(records.some((r) => r.oversize)).toBe(false);
+});
+
+it("isolates full, collapsed, image and shortcut reference labels in the combined manual", async () => {
+  const { root, pages, plain, manifestPath } = await setup();
+  const raw = "[Intro][DOC] [doc][] ![pic][doc] [doc]\n\n[doc]: intro.md";
+  for (const dir of [pages, plain]) await writeFile(join(dir, "index.md"), raw);
+  const workspace = await resolveWorkspace({ manifestPath, preservePageBody: true });
+  const outputDir = join(root, "export");
+  await emitLlmsWorkspace({ workspace, outputDir });
+  const full = await readFile(join(outputDir, "llms-full.txt"), "utf8");
+  const records = (await readFile(join(outputDir, "chunks.jsonl"), "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const labels = new Set<string>();
+  for (const prefix of ["sdk", "meter"]) {
+    const definition = full
+      .split("\n")
+      .find((line) => line.endsWith("]: ./topics/" + prefix + "/intro.md"))!;
+    const id = definition.split(":")[0]!;
+    labels.add(id);
+    expect(full).toContain("[Intro]" + id + " [doc]" + id + " ![pic]" + id + " [doc]" + id);
+    expect(await readFile(join(outputDir, "topics", prefix + ".md"), "utf8")).toBe(
+      raw.replace("intro.md", prefix + "/intro.md"),
+    );
+    expect(
+      records
+        .filter((r) => r.topicId === prefix)
+        .map((r) => r.text)
+        .join(""),
+    ).toBe(raw);
+  }
+  expect(labels.size).toBe(2);
+});
+
+it.each(["directory", "file"])(
+  "rejects dangling workspace cache %s links on read and refresh",
+  async (kind) => {
+    const { root } = await setup();
+    const dir = join(root, ".chm-md");
+    const path = kind === "directory" ? dir : await prepareDocs(root);
+    if (kind === "file") await rm(path);
+    await symlink(join(root, "missing"), path);
+    await expect(loadServerDocs(root)).rejects.toThrow(/link/);
+    await expect(prepareDocs(root)).rejects.toThrow(/link/);
+  },
+);
+
+it("prepares a snapshot silently when the global quiet flag is set", async () => {
+  const { projectDir } = await setup();
+  expect(
+    execFileSync(process.execPath, [cli, "--quiet", "prepare-mcp", projectDir], { encoding: "utf8" }),
+  ).toBe("");
+  expect((await loadServerDocs(projectDir)).prepared).toBe(true);
+});
+
+it.each(["invalid lengths", "invalid schema", "duplicate topic"])(
+  "falls back on a checksummed snapshot with %s",
+  async (change) => {
+    const { projectDir } = await setup();
+    const cache = await prepareDocs(projectDir);
+    const [header, toc, row] = (await readFile(cache, "utf8")).split("\n");
+    const [version, fingerprint] = header!.split(" ");
+    const topic = JSON.parse(row!);
+    if (change === "invalid lengths") topic.lengths = [topic.body.length + 1];
+    if (change === "invalid schema") topic.keywords = false;
+    const payload = [toc, JSON.stringify(topic), ...(change === "duplicate topic" ? [row] : [])].join(
+      "\n",
+    );
+    const checksum = createHash("sha256").update(payload).digest("hex");
+    const bytes = [version, fingerprint, checksum].join(" ") + "\n" + payload;
+    await writeFile(cache, bytes);
+    const result = await loadServerDocs(projectDir);
+    expect(result.prepared).toBe(false);
+    expect(result.docs).toEqual(await loadDocs(projectDir));
+    expect(await readFile(cache, "utf8")).toBe(bytes);
+  },
+);

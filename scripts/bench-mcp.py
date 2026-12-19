@@ -43,6 +43,8 @@ def measure(target, copies):
         assert hits and info["prepared"] and info["topics"] == 830 * copies
         if copies == 10:
             assert sorted(info["roots"]) == [f"pc{i}" for i in range(10)]
+        else:
+            assert info["roots"] == ["html"]
         return elapsed, peak
 
 

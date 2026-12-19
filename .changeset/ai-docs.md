@@ -10,3 +10,4 @@
 ---
 
 Add standalone llms exports, lossless retrieval chunks and local stdio search. Refresh conversion caches once to align converter versions.
+Use `prepare-mcp` or `convert --prepare-mcp` to speed up repeated local searches with a private snapshot.

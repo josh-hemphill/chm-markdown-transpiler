@@ -115,6 +115,8 @@ pnpm chm-md doctor ./fixtures/example-docs-workspace.json --summary
 
 | Command             | Flag                                            | Purpose                                                   |
 | ------------------- | ----------------------------------------------- | --------------------------------------------------------- |
+| `prepare-mcp`       | `<project-or-workspace>`                        | Build a private snapshot for faster MCP startup           |
+| `convert`           | `--prepare-mcp`                                 | Prepare a snapshot after a successful conversion          |
 | `convert`           | `--table-chrome <mode>`                         | Chrome table policy: `strip`, `preserve`, `flatten`       |
 | `convert`           | `--prefer-binary-toc`                           | Prefer binary TOC over text `.hhc`                        |
 | `convert`           | `--prefer-binary-index`                         | Prefer binary keyword index over text `.hhk`              |
