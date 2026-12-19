@@ -713,3 +713,39 @@ it("skips escaped definition delimiters when rewriting duplicate workspace refer
   }
   expect(ids.size).toBe(2);
 });
+
+it("uses parsed destinations in quote continuations and escaped image labels", async () => {
+  const { root, pages, plain, manifestPath } = await setup();
+  const raw = String.raw`> [intro](
+>   intro.md)
+
+> [intro][i]
+>
+> [i]:
+>   intro.md
+
+![a\](b)](intro.md)`;
+  for (const dir of [pages, plain]) await writeFile(join(dir, "index.md"), raw);
+  const workspace = await resolveWorkspace({ manifestPath, preservePageBody: true });
+  const outputDir = join(root, "export");
+  await emitLlmsWorkspace({ workspace, outputDir });
+  const full = await readFile(join(outputDir, "llms-full.txt"), "utf8");
+  const rows = (await readFile(join(outputDir, "chunks.jsonl"), "utf8"))
+    .trim()
+    .split("\n")
+    .map((s) => JSON.parse(s));
+  for (const prefix of ["sdk", "meter"]) {
+    expect(await readFile(join(outputDir, "topics", prefix + ".md"), "utf8")).toBe(
+      raw.replaceAll("intro.md", prefix + "/intro.md"),
+    );
+    const target = "./topics/" + prefix + "/intro.md";
+    expect(full.split(">   " + target)).toHaveLength(3);
+    expect(full).toContain("![a\\](b)](" + target + ")");
+    expect(
+      rows
+        .filter((r) => r.topicId === prefix)
+        .map((r) => r.text)
+        .join(""),
+    ).toBe(raw);
+  }
+});
