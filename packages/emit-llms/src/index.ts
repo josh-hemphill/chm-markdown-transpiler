@@ -32,7 +32,8 @@ function url(path: string) {
 }
 function render(topic: Topic, corpus: Corpus, full: boolean) {
   let body = topic.body;
-  for (const { start, end, url: href } of topic.links.slice().sort((a, b) => b.start - a.start)) {
+  const edits = full ? [...(topic.references ?? [])] : [];
+  for (const { start, end, url: href } of topic.links) {
     if (/^(?:[a-z]+:|\/\/)/i.test(href)) continue;
     // Use the parsed URL for delimiters. Re-escape query data when writing
     // Markdown so that numeric character references cannot become fragments.
@@ -71,7 +72,10 @@ function render(topic: Topic, corpus: Corpus, full: boolean) {
     const anchor = fragment && resolveAnchor(target, fragment);
     const hash = anchor ? "#" + url(anchor) : "";
     if (fragment && !hash) corpus.warnings.push("Missing anchor: " + href);
-    body = body.slice(0, start) + url(dest) + query + hash + body.slice(end);
+    edits.push({ start, end, text: url(dest) + query + hash });
+  }
+  for (const { start, end, text } of edits.sort((a, b) => b.start - a.start)) {
+    body = body.slice(0, start) + text + body.slice(end);
   }
   return body;
 }

@@ -10,3 +10,15 @@ process.stdout.write = function (message, ...args) {
     process.exit(92);
   return write(message, ...args);
 };
+if (process.env.CHM_TEST_PREPARED) {
+  require("node:module").registerHooks({
+    resolve(specifier, context, next) {
+      if ([
+        "@chm-md/core", "@chm-md/corpus", "@chm-md/extract", "remark-parse", "remark-gfm",
+        "unified", "htmlparser2", "yaml", "gray-matter", "turndown", "linkedom", "markdownlint", "chmlib-ts",
+      ].includes(specifier))
+        process.exit(94);
+      return next(specifier, context);
+    },
+  });
+}

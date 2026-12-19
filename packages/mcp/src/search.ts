@@ -1,24 +1,31 @@
-import type { Corpus, Topic } from "@chm-md/corpus";
+import type { ServerDocs, ServerTopic } from "@chm-md/corpus/prepared";
 
 const tokens = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? [];
-type Document = { topic: Topic; text: string; length: number };
+type Document = { topic: ServerTopic; text: string; length: number };
 
 // BM25 over sections. Aggregate by best section so long manuals do not
 // monopolize the result list with near-identical matches.
-export function buildSearch(corpus: Corpus) {
-  const postings = new Map<string, Map<Document, number>>();
+export function buildSearch(corpus: ServerDocs) {
+  // Append (document index, frequency) pairs in traversal order.
+  const docs: Document[] = [];
+  const postings = new Map<string, number[]>();
   let count = 0,
     length = 0;
   for (const topic of corpus.topics.values()) {
     for (const { text } of topic.sections) {
       const words = tokens([topic.title, ...topic.keywords, text].join(" "));
       const doc = { topic, text, length: words.length };
-      count++;
+      docs.push(doc);
+      const index = count++;
       length += words.length;
       for (const word of words) {
-        const list = postings.get(word) ?? new Map<Document, number>();
-        list.set(doc, (list.get(doc) ?? 0) + 1);
-        postings.set(word, list);
+        let list = postings.get(word);
+        if (!list) {
+          list = [];
+          postings.set(word, list);
+        }
+        if (list.at(-2) === index) list[list.length - 1] = list.at(-1)! + 1;
+        else list.push(index, 1);
       }
     }
   }
@@ -28,8 +35,10 @@ export function buildSearch(corpus: Corpus) {
     for (const word of words) {
       const list = postings.get(word);
       if (!list) continue;
-      const idf = Math.log(1 + (count - list.size + 0.5) / (list.size + 0.5));
-      for (const [doc, tf] of list) {
+      const idf = Math.log(1 + (count - list.length / 2 + 0.5) / (list.length / 2 + 0.5));
+      for (let i = 0; i < list.length; i += 2) {
+        const doc = docs[list[i]!]!,
+          tf = list[i + 1]!;
         const score = (idf * tf * 2.2) / (tf + 1.2 * (0.25 + (0.75 * doc.length * count) / length));
         scores.set(doc, (scores.get(doc) ?? 0) + score);
       }

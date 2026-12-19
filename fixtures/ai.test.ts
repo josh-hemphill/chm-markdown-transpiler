@@ -1,3 +1,5 @@
+import { prepareDocs, loadServerDocs } from "@chm-md/corpus/prepared";
+import { rename, utimes, stat } from "node:fs/promises";
 import { it, expect, afterEach } from "vitest";
 import { mkdtemp, readFile, writeFile, mkdir, rm, symlink, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -428,4 +430,322 @@ it("resolves encoded Unicode anchors once and warns on malformed escapes", async
     expect(await readFile(join(outputDir, file), "utf8")).toContain("intro.md#caf%C3%A9");
   }
   expect(messages.join()).toContain("Missing anchor: #%xx");
+});
+
+it("preserves search scores, TOC, aliases and topic bytes over prepared stdio without parser imports", async () => {
+  const { root, pages } = await setup();
+  await writeFile(join(pages, "multi.md"), "# Example\n\nAPI uniqueBodyMarker😀\n\n## Second\n\ntwin");
+  async function run(prepared: boolean) {
+    const client = new Client({ name: "parity", version: "1" });
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [
+        "--permission",
+        "--allow-fs-read=*",
+        "--require",
+        resolve("fixtures/stdio-guard.cjs"),
+        server,
+        root,
+      ],
+      env: prepared ? { CHM_TEST_PREPARED: "1" } : {},
+    });
+    await client.connect(transport);
+    try {
+      async function call(name: string, args: Record<string, string> = {}) {
+        const response = await client.callTool({ name, arguments: args });
+        expect(response.isError).toBeFalsy();
+        return JSON.parse((response.content as { text: string }[])[0]!.text);
+      }
+      const toc = await call("toc");
+      return [
+        toc,
+        await call("toc", { parentId: toc.items[0].nodeId }),
+        await call("search", { query: "API twin" }),
+        await call("get_topic", { topicId: "sdk/multi" }),
+      ];
+    } finally {
+      await client.close();
+    }
+  }
+  const baseline = await run(false);
+  expect(baseline[2].items).toHaveLength(3);
+  const cache = execFileSync(process.execPath, [cli, "prepare-mcp", root], { encoding: "utf8" }).trim();
+  expect((await readFile(cache, "utf8")).split("uniqueBodyMarker")).toHaveLength(2);
+  expect(await run(true)).toEqual(baseline);
+});
+
+it.each([
+  "restored timestamp",
+  "rename",
+  "addition",
+  "deletion",
+  "index",
+  "nav",
+  "manifest",
+  "plain markdown",
+])("invalidates prepared workspace on %s", async (change) => {
+  const { root, pages, projectDir, plain, manifestPath, collections } = await setup();
+  const page = join(pages, "intro.md");
+  const cache = await prepareDocs(root);
+  const original = await readFile(cache);
+  expect((await loadServerDocs(root)).prepared).toBe(true);
+  switch (change) {
+    case "restored timestamp": {
+      const info = await stat(page);
+      await writeFile(page, (await readFile(page, "utf8")).replace("twin", "tuna"));
+      await utimes(page, info.atime, info.mtime);
+      break;
+    }
+    case "rename":
+      await rename(page, join(pages, "other.md"));
+      break;
+    case "addition":
+      await writeFile(join(pages, "added.md"), "New");
+      break;
+    case "deletion":
+      await rm(page);
+      break;
+    case "index":
+      await writeFile(join(projectDir, "index.json"), '[{"keyword":"New","pageRoute":"intro"}]');
+      break;
+    case "nav":
+      await writeFile(join(projectDir, "nav.json"), "[]");
+      break;
+    case "manifest":
+      collections[0]!.routePrefix = "new";
+      await writeFile(manifestPath, JSON.stringify({ title: "Docs", collections }));
+      break;
+    case "plain markdown":
+      await writeFile(join(plain, "intro.md"), "Edit");
+      break;
+  }
+  const result = await loadServerDocs(root);
+  expect(result.prepared).toBe(false);
+  expect(result.docs).toEqual(await loadDocs(root));
+  expect(await readFile(cache)).toEqual(original);
+});
+
+it("preserves a previous snapshot on failed refresh and rejects invalid live metadata", async () => {
+  const { projectDir } = await setup();
+  const cache = await prepareDocs(projectDir);
+  const original = await readFile(cache);
+  await writeFile(join(projectDir, "nav.json"), "null");
+  await expect(prepareDocs(projectDir)).rejects.toThrow(/nav/);
+  await expect(loadServerDocs(projectDir)).rejects.toThrow(/nav/);
+  expect(await readFile(cache)).toEqual(original);
+});
+
+it("loads duplicate source paths under both prefixes and isolates named manifests", async () => {
+  const { root, collections, manifestPath } = await setup();
+  const second = join(root, "other.json");
+  await writeFile(
+    second,
+    JSON.stringify({
+      title: "Two",
+      collections: [collections[0], { ...collections[0], id: "second", routePrefix: "two" }],
+    }),
+  );
+  expect(await prepareDocs(second)).not.toBe(await prepareDocs(manifestPath));
+  const result = await loadServerDocs(second);
+  expect(result.prepared).toBe(true);
+  expect([...result.docs.topics.keys()]).toEqual(["sdk/intro", "two/intro"]);
+  expect((await loadServerDocs(root)).prepared).toBe(true);
+});
+
+it.each(["version", "checksum", "truncation", "missing"])(
+  "falls back without repair on snapshot %s",
+  async (change) => {
+    const { projectDir } = await setup();
+    const cache = await prepareDocs(projectDir);
+    expect((await loadServerDocs(projectDir)).prepared).toBe(true);
+    const original = await readFile(cache, "utf8");
+    if (change === "missing") await rm(cache);
+    else
+      await writeFile(
+        cache,
+        change === "version"
+          ? original.replace("v1", "v9")
+          : change === "checksum"
+            ? original.replace("twin", "tuna")
+            : "broken",
+      );
+    const { docs, prepared } = await loadServerDocs(projectDir);
+    expect(prepared).toBe(false);
+    expect(docs.topics.get("intro")?.body).toContain("twin");
+    expect(await readFile(cache, "utf8").catch(() => null)).not.toBe(original);
+  },
+);
+
+it("rejects new source links even after preparation", async () => {
+  const { projectDir, pages } = await setup();
+  await prepareDocs(projectDir);
+  await symlink(join(pages, "intro.md"), join(pages, "alias.md"));
+  await expect(loadServerDocs(projectDir)).rejects.toThrow(/link/);
+});
+it("rejects a linked workspace cache directory for read and preparation", async () => {
+  const { root, plain } = await setup();
+  await symlink(plain, join(root, ".chm-md"));
+  await expect(loadServerDocs(root)).rejects.toThrow(/link/);
+  await expect(prepareDocs(root)).rejects.toThrow(/link/);
+});
+
+it("ignores closing tags in comments and attributes inside oversized HTML tables", async () => {
+  const { projectDir, pages } = await setup();
+  const table =
+    '<table>\n<tr><td title="</table>"><!-- </table> --></td></tr>\n\n<tr><td>' +
+    "x".repeat(5100) +
+    "</td></tr>\n</table>\n\n";
+  await writeFile(join(pages, "intro.md"), table + "# After");
+  const records = [...chunks((await loadDocs(projectDir)).topics.get("intro")!)];
+  expect(records.map((r) => r.text)).toEqual([table, "# After"]);
+  expect(records[0]?.oversize).toBe(true);
+});
+
+it("keeps headings and byte budgets after a commented opening table tag", async () => {
+  const { projectDir, pages } = await setup();
+  const parts = ["<!-- <table> -->\n\n", "# Heading\n\n" + "y".repeat(2600) + "\n\n", "z".repeat(2600)];
+  await writeFile(join(pages, "intro.md"), parts.join(""));
+  const records = [...chunks((await loadDocs(projectDir)).topics.get("intro")!)];
+  expect(records.map((r) => r.text)).toEqual(parts);
+  expect(records.some((r) => r.oversize)).toBe(false);
+});
+
+it("isolates full, collapsed, image and shortcut reference labels in the combined manual", async () => {
+  const { root, pages, plain, manifestPath } = await setup();
+  const raw = "[Intro][DOC] [doc][] ![pic][doc] [doc]\n\n[doc]: intro.md";
+  for (const dir of [pages, plain]) await writeFile(join(dir, "index.md"), raw);
+  const workspace = await resolveWorkspace({ manifestPath, preservePageBody: true });
+  const outputDir = join(root, "export");
+  await emitLlmsWorkspace({ workspace, outputDir });
+  const full = await readFile(join(outputDir, "llms-full.txt"), "utf8");
+  const records = (await readFile(join(outputDir, "chunks.jsonl"), "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const labels = new Set<string>();
+  for (const prefix of ["sdk", "meter"]) {
+    const definition = full
+      .split("\n")
+      .find((line) => line.endsWith("]: ./topics/" + prefix + "/intro.md"))!;
+    const id = definition.split(":")[0]!;
+    labels.add(id);
+    expect(full).toContain("[Intro]" + id + " [doc]" + id + " ![pic]" + id + " [doc]" + id);
+    expect(await readFile(join(outputDir, "topics", prefix + ".md"), "utf8")).toBe(
+      raw.replace("intro.md", prefix + "/intro.md"),
+    );
+    expect(
+      records
+        .filter((r) => r.topicId === prefix)
+        .map((r) => r.text)
+        .join(""),
+    ).toBe(raw);
+  }
+  expect(labels.size).toBe(2);
+});
+
+it.each(["directory", "file"])(
+  "rejects dangling workspace cache %s links on read and refresh",
+  async (kind) => {
+    const { root } = await setup();
+    const dir = join(root, ".chm-md");
+    const path = kind === "directory" ? dir : await prepareDocs(root);
+    if (kind === "file") await rm(path);
+    await symlink(join(root, "missing"), path);
+    await expect(loadServerDocs(root)).rejects.toThrow(/link/);
+    await expect(prepareDocs(root)).rejects.toThrow(/link/);
+  },
+);
+
+it("prepares a snapshot silently when the global quiet flag is set", async () => {
+  const { projectDir } = await setup();
+  expect(
+    execFileSync(process.execPath, [cli, "--quiet", "prepare-mcp", projectDir], { encoding: "utf8" }),
+  ).toBe("");
+  expect((await loadServerDocs(projectDir)).prepared).toBe(true);
+});
+
+it.each(["invalid lengths", "invalid schema", "duplicate topic", "missing topic", "missing TOC", "duplicate node"])(
+  "falls back on a checksummed snapshot with %s",
+  async (change) => {
+    const { projectDir } = await setup();
+    const cache = await prepareDocs(projectDir);
+    const [header, toc, row] = (await readFile(cache, "utf8")).split("\n");
+    const [version, fingerprint] = header!.split(" ");
+    const topic = JSON.parse(row!);
+    if (change === "invalid lengths") topic.lengths = [topic.body.length + 1];
+    if (change === "invalid schema") topic.keywords = false;
+    const tree = JSON.parse(toc!);
+    if (change === "duplicate node") tree[1].nodeId = tree[0].nodeId;
+    const rows = [change === "missing TOC" ? "[]" : JSON.stringify(tree)];
+    if (change !== "missing topic") rows.push(JSON.stringify(topic));
+    if (change === "duplicate topic") rows.push(row!);
+    const payload = rows.join("\n");
+    const checksum = createHash("sha256").update(payload).digest("hex");
+    const bytes = [version, fingerprint, checksum].join(" ") + "\n" + payload;
+    await writeFile(cache, bytes);
+    const result = await loadServerDocs(projectDir);
+    expect(result.prepared).toBe(false);
+    expect(result.docs).toEqual(await loadDocs(projectDir));
+    expect(await readFile(cache, "utf8")).toBe(bytes);
+  },
+);
+
+it("skips escaped definition delimiters when rewriting duplicate workspace references", async () => {
+  const { root, pages, plain, manifestPath } = await setup();
+  const raw = String.raw`[DOC][x\]:z]
+
+[x\]:z]: intro.md`;
+  for (const dir of [pages, plain]) await writeFile(join(dir, "index.md"), raw);
+  const workspace = await resolveWorkspace({ manifestPath, preservePageBody: true });
+  const outputDir = join(root, "export");
+  await emitLlmsWorkspace({ workspace, outputDir });
+  const full = await readFile(join(outputDir, "llms-full.txt"), "utf8");
+  const ids = new Set<string>();
+  for (const prefix of ["sdk", "meter"]) {
+    const line = full.split("\n").find((s) => s.endsWith("]: ./topics/" + prefix + "/intro.md"));
+    expect(line).toMatch(/^\[ref-[a-f0-9]+\]: /);
+    const id = line!.split(":")[0]!;
+    expect(full).toContain("[DOC]" + id);
+    ids.add(id);
+    expect(await readFile(join(outputDir, "topics", prefix + ".md"), "utf8")).toBe(
+      raw.replace("intro.md", prefix + "/intro.md"),
+    );
+  }
+  expect(ids.size).toBe(2);
+});
+
+it("uses parsed destinations in quote continuations and escaped image labels", async () => {
+  const { root, pages, plain, manifestPath } = await setup();
+  const raw = String.raw`> [intro](
+>   intro.md)
+
+> [intro][i]
+>
+> [i]:
+>   intro.md
+
+![a\](b)](intro.md)`;
+  for (const dir of [pages, plain]) await writeFile(join(dir, "index.md"), raw);
+  const workspace = await resolveWorkspace({ manifestPath, preservePageBody: true });
+  const outputDir = join(root, "export");
+  await emitLlmsWorkspace({ workspace, outputDir });
+  const full = await readFile(join(outputDir, "llms-full.txt"), "utf8");
+  const rows = (await readFile(join(outputDir, "chunks.jsonl"), "utf8"))
+    .trim()
+    .split("\n")
+    .map((s) => JSON.parse(s));
+  for (const prefix of ["sdk", "meter"]) {
+    expect(await readFile(join(outputDir, "topics", prefix + ".md"), "utf8")).toBe(
+      raw.replaceAll("intro.md", prefix + "/intro.md"),
+    );
+    const target = "./topics/" + prefix + "/intro.md";
+    expect(full.split(">   " + target)).toHaveLength(3);
+    expect(full).toContain("![a\\](b)](" + target + ")");
+    expect(
+      rows
+        .filter((r) => r.topicId === prefix)
+        .map((r) => r.text)
+        .join(""),
+    ).toBe(raw);
+  }
 });

@@ -89,6 +89,9 @@ importers:
       '@chm-md/core':
         specifier: workspace:*
         version: link:../core
+      '@chm-md/corpus':
+        specifier: workspace:*
+        version: link:../corpus
       '@chm-md/emit-llms':
         specifier: workspace:*
         version: link:../emit-llms
@@ -138,6 +141,9 @@ importers:
 
   packages/corpus:
     dependencies:
+      '@chm-md/core':
+        specifier: workspace:*
+        version: link:../core
       '@chm-md/shared':
         specifier: workspace:*
         version: link:../shared
@@ -165,6 +171,9 @@ importers:
       yaml:
         specifier: 'catalog:'
         version: 2.9.0
+      zod:
+        specifier: ^4
+        version: 4.6.7
 
   packages/emit-llms:
     dependencies:
@@ -201,15 +210,9 @@ importers:
 
   packages/mcp:
     dependencies:
-      '@chm-md/core':
-        specifier: workspace:*
-        version: link:../core
       '@chm-md/corpus':
         specifier: workspace:*
         version: link:../corpus
-      '@chm-md/shared':
-        specifier: workspace:*
-        version: link:../shared
       '@modelcontextprotocol/sdk':
         specifier: ^1.26.0
         version: 1.32.3(zod@4.6.7)

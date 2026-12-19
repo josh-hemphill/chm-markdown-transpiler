@@ -28,6 +28,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./prepared": {
+      "types": "./dist/prepared.d.ts",
+      "import": "./dist/prepared.js"
     }
   },
   "main": "./dist/index.js",
@@ -49,6 +53,8 @@
     "htmlparser2": "^10.1.0",
     "@types/mdast": "^4",
     "unist-util-visit": "^5",
-    "yaml": "catalog:"
+    "yaml": "catalog:",
+    "@chm-md/core": "workspace:*",
+    "zod": "^4"
   }
 }

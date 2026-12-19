@@ -10,7 +10,33 @@ import { visit } from "unist-util-visit";
 import { parse } from "yaml";
 import { Parser } from "htmlparser2";
 
-const parser = unified().use(remarkParse).use(gfm);
+// mdast exposes decoded URLs but only positions the entire link. Record the
+// parser's source spans before normal buffering so quote prefixes, escapes,
+// nested labels and optional titles never become part of a replacement.
+type Span = { start: number; end: number };
+const destinations = new WeakMap<object, Span>();
+const labels = new WeakMap<object, Span>();
+const parser = unified()
+  .use(remarkParse)
+  .use(gfm)
+  .data("fromMarkdownExtensions", [
+    {
+      enter: {
+        resourceDestinationString(token) {
+          destinations.set(this.stack.at(-1)!, { start: token.start.offset, end: token.end.offset });
+          this.buffer();
+        },
+        definitionDestinationString(token) {
+          destinations.set(this.stack.at(-1)!, { start: token.start.offset, end: token.end.offset });
+          this.buffer();
+        },
+        definitionLabelString(token) {
+          labels.set(this.stack.at(-1)!, { start: token.start.offset - 1, end: token.end.offset + 1 });
+          this.buffer();
+        },
+      },
+    },
+  ]);
 
 export const budget = 4096;
 export function safeRoute(route: string) {
@@ -47,6 +73,7 @@ export type Topic = {
   body: string;
   sections: Section[];
   anchors: Set<string>;
+  references?: { start: number; end: number; text: string }[];
   links: { start: number; end: number; url: string }[];
 };
 export type Corpus = {
@@ -63,6 +90,7 @@ function analyze(page: MarkdownPage, prefix: string, terms: string[]): Topic {
   const tree = parser.parse(body);
   const sections: Section[] = [];
   const anchors = new Set<string>();
+  const references: NonNullable<Topic["references"]> = [];
   const links: Topic["links"] = [];
   visit(tree, (node) => {
     if (node.type === "html") {
@@ -73,38 +101,34 @@ function analyze(page: MarkdownPage, prefix: string, terms: string[]): Topic {
         },
       }).end(node.value);
     }
-    if (node.type === "link" || node.type === "image" || node.type === "definition") {
-      const start = node.position!.start.offset!,
-        end = node.position!.end.offset!;
-      const raw = body.slice(start, end);
-      // The parser decodes escapes and character references in node.url.
-      // Derive the replacement range from the original destination instead.
-      const afterLabel =
-        node.type === "link" ? (node.children.at(-1)?.position?.end.offset ?? start) - start : 0;
-      const marker = raw.indexOf(node.type === "definition" ? "]:" : "](", afterLabel);
-      if (marker < 0 || !node.url) return;
-      const destination = raw.slice(marker + 2).trimStart();
-      const offset = raw.length - destination.length;
-      const angled = destination.startsWith("<");
-      let length = angled ? 1 : 0,
-        nesting = 0;
-      for (; length < destination.length; length++) {
-        const c = destination[length]!;
-        if (c === "\\") {
-          length++;
-          continue;
-        }
-        if (angled) {
-          if (c === ">") break;
-          continue;
-        }
-        if (/\s/.test(c)) break;
-        if (c === "(") nesting++;
-        if (c === ")" && nesting-- === 0) break;
+    // Reference definitions are local to each input page. In a combined
+    // Markdown document, give each normalized identifier its own label.
+    if (node.type === "definition" || node.type === "linkReference" || node.type === "imageReference") {
+      const start = node.position!.start.offset!;
+      const end = node.position!.end.offset!;
+      const text =
+        "[ref-" +
+        createHash("sha256")
+          .update(JSON.stringify([page.route, node.identifier]))
+          .digest("hex")
+          .slice(0, 24) +
+        "]";
+      if (node.type === "definition") {
+        const span = labels.get(node);
+        if (span) references.push({ ...span, text });
+      } else {
+        const from =
+          node.referenceType === "shortcut"
+            ? end
+            : node.referenceType === "collapsed"
+              ? end - 2
+              : body.lastIndexOf("][", end - 1) + 1;
+        references.push({ start: from, end, text });
       }
-      const from = start + offset + Number(angled);
-      const to = start + offset + length;
-      if (to > from) links.push({ start: from, end: to, url: node.url });
+    }
+    if (node.type === "link" || node.type === "image" || node.type === "definition") {
+      const span = destinations.get(node);
+      if (span && node.url) links.push({ ...span, url: node.url });
     }
   });
   const slugs = new Set<string>();
@@ -126,11 +150,20 @@ function analyze(page: MarkdownPage, prefix: string, terms: string[]): Topic {
     // Budget an entire HTML table before combining it with earlier blocks.
     let depth = 0;
     if (node.type === "html") {
+      // Keep HTML parser state across Markdown blocks. Tag-like text in
+      // comments, quoted attributes and raw script content is not markup.
+      const tables = new Parser({
+        onopentag(name) {
+          if (name === "table") depth++;
+        },
+        onclosetag(name) {
+          if (name === "table") depth--;
+        },
+      });
       do {
         const block = tree.children[i]!;
         visit(block, "html", (html) => {
-          for (const tag of html.value.matchAll(/<(\/?)table\b[^>]*>/gi))
-            depth = Math.max(0, depth + (tag[1] ? -1 : 1));
+          tables.write(html.value);
         });
         if (!depth || i + 1 === tree.children.length) break;
         i++;
@@ -182,6 +215,7 @@ function analyze(page: MarkdownPage, prefix: string, terms: string[]): Topic {
     body,
     sections,
     anchors,
+    references,
     links,
   };
 }

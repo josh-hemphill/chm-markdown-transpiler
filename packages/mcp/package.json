@@ -41,8 +41,6 @@
     "prepublishOnly": "pnpm run build"
   },
   "dependencies": {
-    "@chm-md/core": "workspace:*",
-    "@chm-md/shared": "workspace:*",
     "@chm-md/corpus": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.26.0",
     "zod": "^4"
